@@ -1,10 +1,10 @@
 import {
   Directive,
-  Input,
   TemplateRef,
   ViewContainerRef,
   effect,
   inject,
+  input,
 } from '@angular/core';
 import { IdleService } from '../services/idle.service';
 import type { IdleState } from '../types/idle-config';
@@ -16,10 +16,8 @@ import type { IdleState } from '../types/idle-config';
  * ```html
  * <div *ngrIfIdle>Are you still there?</div>
  * <div *ngrIfIdle="'timedOut'">Session ended.</div>
+ * <div *ngrIfIdle="'active'">Welcome back!</div>
  * ```
- *
- * v0.0.0: scaffold only — wires the template based on a static state read. The
- * full reactive matching lands in v0.1.0.
  */
 @Directive({
   selector: '[ngrIfIdle]',
@@ -30,17 +28,15 @@ export class IfIdleDirective {
   private readonly vcr = inject(ViewContainerRef);
   private readonly idle = inject(IdleService);
 
-  private _match: IdleState = 'idle';
-  private rendered = false;
+  /** State to match. Falsy / empty string is treated as `'idle'` for the default `*ngrIfIdle` form. */
+  readonly ngrIfIdle = input<IdleState | ''>('');
 
-  @Input()
-  set ngrIfIdle(value: IdleState | '') {
-    this._match = (value || 'idle') as IdleState;
-  }
+  private rendered = false;
 
   constructor() {
     effect(() => {
-      const matches = this.idle.state() === this._match;
+      const target: IdleState = (this.ngrIfIdle() || 'idle') as IdleState;
+      const matches = this.idle.state() === target;
       if (matches && !this.rendered) {
         this.vcr.createEmbeddedView(this.tpl);
         this.rendered = true;

@@ -1,21 +1,42 @@
-import { Injectable, inject, signal, type Signal } from '@angular/core';
+import { DOCUMENT, isPlatformBrowser } from '@angular/common';
+import {
+  DestroyRef,
+  Injectable,
+  PLATFORM_ID,
+  inject,
+  signal,
+  type Signal,
+} from '@angular/core';
 import { Observable, Subject } from 'rxjs';
 import { IDLE_CONFIG } from '../tokens/config.token';
 import type { IdleState } from '../types/idle-config';
 
+interface WiredListener {
+  target: EventTarget;
+  type: string;
+  handler: EventListener;
+}
+
 /**
  * Tracks user activity and transitions between `'active' | 'idle' | 'timedOut'`.
  *
- * v0.0.0: scaffold only. The state machine, BroadcastChannel sync, page-visibility
- * pause, and sleep-watchdog are not wired up yet — those land in v0.1.0.
+ * State machine:
+ *
+ *   ACTIVE  --(idleAfter ms quiet)-->  IDLE  --(timeout ms quiet)-->  TIMED_OUT
+ *      ^------------------- interrupt -------------------|
+ *
+ * Activity after `'timedOut'` does NOT auto-restart — callers must invoke `reset()`.
  */
 @Injectable({ providedIn: 'root' })
 export class IdleService {
-  protected readonly config = inject(IDLE_CONFIG);
+  private readonly config = inject(IDLE_CONFIG);
+  private readonly document = inject(DOCUMENT);
+  private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
 
   private readonly _state = signal<IdleState>('active');
   private readonly _countdown = signal<number>(0);
   private readonly _lastActivity = signal<number>(Date.now());
+  private readonly _interrupts = signal<readonly string[]>([]);
 
   private readonly idleStart$ = new Subject<void>();
   private readonly timeoutEvent$ = new Subject<void>();
@@ -24,20 +45,173 @@ export class IdleService {
   readonly state: Signal<IdleState> = this._state.asReadonly();
   readonly countdown: Signal<number> = this._countdown.asReadonly();
   readonly lastActivity: Signal<number> = this._lastActivity.asReadonly();
+  readonly interrupts: Signal<readonly string[]> = this._interrupts.asReadonly();
 
   readonly onIdleStart: Observable<void> = this.idleStart$.asObservable();
   readonly onTimeout: Observable<void> = this.timeoutEvent$.asObservable();
   readonly onInterrupt: Observable<void> = this.interrupt$.asObservable();
 
-  reset(): void {
-    /* v0.1 */
+  private watching = false;
+  private idleTimerId: ReturnType<typeof setTimeout> | null = null;
+  private countdownIntervalId: ReturnType<typeof setInterval> | null = null;
+  private idleStartedAt: number | null = null;
+  private lastThrottleFire = 0;
+  private hiddenAt: number | null = null;
+  private listeners: WiredListener[] = [];
+
+  constructor() {
+    if (this.isBrowser && this.config.autoStart) {
+      this.watch();
+    }
+    inject(DestroyRef).onDestroy(() => this.stop());
   }
 
   watch(): void {
-    /* v0.1 */
+    if (!this.isBrowser || this.watching) return;
+    this.watching = true;
+
+    const activityHandler: EventListener = () => this.handleActivity();
+    for (const type of this.config.events) {
+      this.document.addEventListener(type, activityHandler, { passive: true });
+      this.listeners.push({ target: this.document, type, handler: activityHandler });
+    }
+
+    if (this.config.pauseWhenHidden) {
+      const visibilityHandler: EventListener = () => this.handleVisibilityChange();
+      this.document.addEventListener('visibilitychange', visibilityHandler);
+      this.listeners.push({
+        target: this.document,
+        type: 'visibilitychange',
+        handler: visibilityHandler,
+      });
+    }
+
+    this._interrupts.set([...this.config.events]);
+    this._lastActivity.set(Date.now());
+    this.scheduleIdleTransition();
   }
 
   stop(): void {
-    /* v0.1 */
+    this.watching = false;
+    this.clearTimers();
+    for (const { target, type, handler } of this.listeners) {
+      target.removeEventListener(type, handler);
+    }
+    this.listeners = [];
+    this._interrupts.set([]);
+    this.hiddenAt = null;
+  }
+
+  reset(): void {
+    this.clearTimers();
+    this._state.set('active');
+    this._countdown.set(0);
+    this._lastActivity.set(Date.now());
+    this.idleStartedAt = null;
+    this.hiddenAt = null;
+    if (this.watching) {
+      this.scheduleIdleTransition();
+    }
+  }
+
+  private handleActivity(): void {
+    const now = Date.now();
+    if (now - this.lastThrottleFire < this.config.throttleMs) return;
+    this.lastThrottleFire = now;
+
+    // Activity after timeout does not auto-restart — caller must reset() explicitly.
+    if (this._state() === 'timedOut') return;
+
+    this._lastActivity.set(now);
+    this.interrupt$.next();
+
+    if (this._state() === 'idle') {
+      this._state.set('active');
+      this.idleStartedAt = null;
+      if (this.countdownIntervalId !== null) {
+        clearInterval(this.countdownIntervalId);
+        this.countdownIntervalId = null;
+      }
+      this._countdown.set(0);
+    }
+
+    this.scheduleIdleTransition();
+  }
+
+  private handleVisibilityChange(): void {
+    if (!this.isBrowser) return;
+    if (this.document.hidden) {
+      if (this._state() === 'timedOut') return;
+      this.hiddenAt = Date.now();
+      this.clearTimers();
+    } else if (this.hiddenAt !== null) {
+      const pauseDuration = Date.now() - this.hiddenAt;
+      this.hiddenAt = null;
+
+      if (this._state() === 'active') {
+        this._lastActivity.update((t) => t + pauseDuration);
+        this.scheduleIdleTransition();
+      } else if (this._state() === 'idle' && this.idleStartedAt !== null) {
+        this.idleStartedAt += pauseDuration;
+        this.startCountdown();
+      }
+    }
+  }
+
+  private scheduleIdleTransition(): void {
+    if (this.idleTimerId !== null) clearTimeout(this.idleTimerId);
+    const elapsed = Date.now() - this._lastActivity();
+    const remaining = Math.max(0, this.config.idleAfter - elapsed);
+    this.idleTimerId = setTimeout(() => {
+      this.idleTimerId = null;
+      this.enterIdle();
+    }, remaining);
+  }
+
+  private enterIdle(): void {
+    this._state.set('idle');
+    this.idleStartedAt = Date.now();
+    this.idleStart$.next();
+    this.startCountdown();
+  }
+
+  private startCountdown(): void {
+    if (this.countdownIntervalId !== null) clearInterval(this.countdownIntervalId);
+    if (this.idleStartedAt === null) return;
+
+    const tick = (): void => {
+      if (this.idleStartedAt === null) return;
+      const elapsed = Date.now() - this.idleStartedAt;
+      const remaining = Math.max(0, this.config.timeout - elapsed);
+      this._countdown.set(Math.ceil(remaining / 1000));
+      if (remaining <= 0) {
+        this.enterTimedOut();
+      }
+    };
+
+    tick();
+    this.countdownIntervalId = setInterval(tick, 1000);
+  }
+
+  private enterTimedOut(): void {
+    this._state.set('timedOut');
+    this._countdown.set(0);
+    this.idleStartedAt = null;
+    if (this.countdownIntervalId !== null) {
+      clearInterval(this.countdownIntervalId);
+      this.countdownIntervalId = null;
+    }
+    this.timeoutEvent$.next();
+  }
+
+  private clearTimers(): void {
+    if (this.idleTimerId !== null) {
+      clearTimeout(this.idleTimerId);
+      this.idleTimerId = null;
+    }
+    if (this.countdownIntervalId !== null) {
+      clearInterval(this.countdownIntervalId);
+      this.countdownIntervalId = null;
+    }
   }
 }
