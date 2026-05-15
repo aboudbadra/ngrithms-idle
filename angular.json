@@ -27,7 +27,8 @@
         "test": {
           "builder": "@angular/build:unit-test",
           "options": {
-            "tsConfig": "projects/idle/tsconfig.spec.json"
+            "tsConfig": "projects/idle/tsconfig.spec.json",
+            "include": ["**/*.spec.ts", "../keepalive/src/**/*.spec.ts"]
           }
         }
       }

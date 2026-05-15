@@ -4,7 +4,8 @@
   "compileOnSave": false,
   "compilerOptions": {
     "paths": {
-      "@ngrithms/idle": ["./dist/idle"]
+      "@ngrithms/idle": ["./dist/idle"],
+      "@ngrithms/idle/keepalive": ["./dist/idle/keepalive"]
     },
     "strict": true,
     "noImplicitOverride": true,

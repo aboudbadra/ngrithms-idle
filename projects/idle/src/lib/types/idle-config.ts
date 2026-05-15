@@ -13,6 +13,23 @@ export interface IdleConfig {
   pauseWhenHidden?: boolean;
   /** If true, activity in any tab resets the timer in every tab via BroadcastChannel. */
   multiTabSync?: boolean;
+  /**
+   * If true (default), a TIMED_OUT transition in any tab puts every listening tab into TIMED_OUT.
+   * Aligns idle-as-session-expiry semantics so the user can't avoid timeout merely by being
+   * active in a different tab. Requires `multiTabSync` to take effect.
+   */
+  crossTabTimeout?: boolean;
+  /**
+   * If true (default), calling `reset()` in any tab resets every listening tab back to `'active'`.
+   * Lets a single "Stay signed in" click revive all tabs at once. Requires `multiTabSync`.
+   */
+  crossTabReset?: boolean;
+  /**
+   * If true (default false), a remote activity message arriving in a TIMED_OUT tab calls `reset()`
+   * on it. Opt-in because most session-expiry flows want TIMED_OUT to be terminal. Apps using
+   * idle as a soft prompt (not a hard logout) can flip this on. Requires `multiTabSync`.
+   */
+  crossTabRevival?: boolean;
   /** DOM event names treated as user activity. */
   events?: readonly string[];
   /** Throttle interval (ms) for the activity handler. */

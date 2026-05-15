@@ -217,7 +217,114 @@ describe('IdleService — multi-tab sync (BroadcastChannel)', () => {
 
     const otherTab = new BroadcastChannel('ngrithms-idle');
     otherTab.postMessage({ type: 'activity', t: Date.now() });
+    otherTab.postMessage({ type: 'timedOut', t: Date.now() });
+    otherTab.postMessage({ type: 'reset', t: Date.now() });
 
     expect(ownChannel.posted.length).toBe(0);
+  });
+
+  describe('crossTabTimeout', () => {
+    it('broadcasts a timedOut message when the local tab enters TIMED_OUT (default on)', () => {
+      const idle = setup({ idleAfter: 5000, timeout: 3000, multiTabSync: true });
+      idle.watch();
+      vi.advanceTimersByTime(5000 + 3000);
+      const channel = MockBroadcastChannel.instances[0]!;
+      const sent = channel.posted as Array<{ type: string }>;
+      expect(sent.some((m) => m.type === 'timedOut')).toBe(true);
+    });
+
+    it('does not broadcast when crossTabTimeout is false', () => {
+      const idle = setup({
+        idleAfter: 5000,
+        timeout: 3000,
+        multiTabSync: true,
+        crossTabTimeout: false,
+      });
+      idle.watch();
+      vi.advanceTimersByTime(5000 + 3000);
+      const channel = MockBroadcastChannel.instances[0]!;
+      const sent = channel.posted as Array<{ type: string }>;
+      expect(sent.some((m) => m.type === 'timedOut')).toBe(false);
+    });
+
+    it('puts the local tab into TIMED_OUT on a remote timedOut message', () => {
+      const idle = setup({ idleAfter: 5000, multiTabSync: true });
+      const onTimeout = vi.fn();
+      idle.onTimeout.subscribe(onTimeout);
+      idle.watch();
+      expect(idle.state()).toBe('active');
+
+      const otherTab = new BroadcastChannel('ngrithms-idle');
+      otherTab.postMessage({ type: 'timedOut', t: Date.now() });
+
+      expect(idle.state()).toBe('timedOut');
+      expect(onTimeout).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('crossTabReset', () => {
+    it('broadcasts a reset message when reset() is called (default on)', () => {
+      const idle = setup({ multiTabSync: true });
+      idle.watch();
+      idle.reset();
+      const channel = MockBroadcastChannel.instances[0]!;
+      const sent = channel.posted as Array<{ type: string }>;
+      expect(sent.some((m) => m.type === 'reset')).toBe(true);
+    });
+
+    it('does not broadcast reset when crossTabReset is false', () => {
+      const idle = setup({ multiTabSync: true, crossTabReset: false });
+      idle.watch();
+      idle.reset();
+      const channel = MockBroadcastChannel.instances[0]!;
+      const sent = channel.posted as Array<{ type: string }>;
+      expect(sent.some((m) => m.type === 'reset')).toBe(false);
+    });
+
+    it('returns the local tab to ACTIVE on a remote reset message', () => {
+      const idle = setup({ idleAfter: 5000, multiTabSync: true });
+      idle.watch();
+      vi.advanceTimersByTime(5000);
+      expect(idle.state()).toBe('idle');
+
+      const otherTab = new BroadcastChannel('ngrithms-idle');
+      otherTab.postMessage({ type: 'reset', t: Date.now() });
+
+      expect(idle.state()).toBe('active');
+    });
+  });
+
+  describe('crossTabRevival', () => {
+    it('default off: remote activity does NOT revive a TIMED_OUT tab', () => {
+      const idle = setup({ idleAfter: 5000, timeout: 3000, multiTabSync: true });
+      idle.watch();
+      vi.advanceTimersByTime(5000 + 3000);
+      expect(idle.state()).toBe('timedOut');
+
+      const otherTab = new BroadcastChannel('ngrithms-idle');
+      otherTab.postMessage({ type: 'activity', t: Date.now() });
+
+      expect(idle.state()).toBe('timedOut');
+    });
+
+    it('opt-in: remote activity revives a TIMED_OUT tab when crossTabRevival is true', () => {
+      const idle = setup({
+        idleAfter: 5000,
+        timeout: 3000,
+        multiTabSync: true,
+        crossTabRevival: true,
+        // Turn crossTabTimeout off so a single instance's local-only timeout doesn't
+        // immediately re-broadcast back through our mock channel.
+        crossTabTimeout: false,
+      });
+      idle.watch();
+      vi.advanceTimersByTime(5000 + 3000);
+      expect(idle.state()).toBe('timedOut');
+
+      const otherTab = new BroadcastChannel('ngrithms-idle');
+      otherTab.postMessage({ type: 'activity', t: Date.now() });
+
+      expect(idle.state()).toBe('active');
+    });
   });
 });

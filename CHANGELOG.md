@@ -5,6 +5,38 @@ All notable changes to `@ngrithms/idle` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] — 2026-05-16
+
+Cross-tab semantics rounded out, and a new `@ngrithms/idle/keepalive` companion entry point keeps the server's session expiry in lockstep with the client's idle state.
+
+### Added
+
+- **`crossTabTimeout` (default `true`).** A `TIMED_OUT` transition in any tab is broadcast and propagates to every listening tab. Closes the asymmetry where Tab A timing out while Tab B happened to be the active one would leave Tab B alive with a "fresh" session — the auto-logout intent applies to the whole app, not whichever tab happened to lose the race. Set to `false` for genuinely per-tab idle (rare).
+- **`crossTabReset` (default `true`).** Calling `reset()` in any tab is broadcast and returns every listening tab to `'active'`. Single "Stay signed in" click now revives all tabs at once.
+- **`crossTabRevival` (default `false`, opt-in).** When on, a remote activity message arriving in a `'timedOut'` tab calls `reset()` on it. For apps that treat idle as a soft prompt rather than a hard logout. Default off preserves the "TIMED_OUT is terminal" contract for the auto-logout case.
+- **New `@ngrithms/idle/keepalive` secondary entry point.** Ships in the same npm package as a separate import path:
+  ```ts
+  import { provideIdleKeepalive } from '@ngrithms/idle/keepalive';
+  providers: [
+    provideIdle({ idleAfter: 5 * 60_000, timeout: 30_000 }),
+    provideIdleKeepalive({ url: '/api/keepalive', intervalSeconds: 60 }),
+  ];
+  ```
+  Pings the configured URL while `state() === 'active'`, stops while it isn't. Keeps server-side session expiry synchronised with client-side idle so users who read or type for long stretches don't get 401s from a silently-expired backend session. Fetch-based, SSR-safe, configurable method / credentials / headers. Best-effort — non-2xx responses and network errors are silently swallowed.
+
+### Tests
+
+- 27 passing (up from 15). New: cross-tab timeout broadcasts and applies, cross-tab reset broadcasts and applies, `crossTabRevival` off vs on, no re-broadcast of received `timedOut` / `reset` messages, keepalive pings on interval / stops on idle / no-op on server.
+
+### Behavior change
+
+- `crossTabTimeout` ships **on by default**. Apps on v0.2 that relied on per-tab independence (no consumers exist yet, given this lib is brand-new) need `crossTabTimeout: false` to restore that.
+
+### Deferred (planned for v0.4)
+
+- `onSystemSleep: 'timeout' | 'pause'` config — current behavior is always `'timeout'` (snap on detected wall-clock skew); the `'pause'` mode would shift anchor timestamps forward by the sleep duration instead.
+- README "Recipes" section with the six headline use cases, including the two-phase autosave + logout pattern that uses one service to cover both timers.
+
 ## [0.2.0] — 2026-05-15
 
 Cross-tab and system-sleep awareness. Two-tab idle no longer drifts apart, and a laptop closing/reopening mid-countdown no longer leaves the user in a stale "Are you still there?" prompt.

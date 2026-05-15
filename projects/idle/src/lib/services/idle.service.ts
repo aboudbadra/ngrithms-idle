@@ -17,10 +17,10 @@ interface WiredListener {
   handler: EventListener;
 }
 
-interface ActivityMessage {
-  type: 'activity';
-  t: number;
-}
+type SyncMessage =
+  | { type: 'activity'; t: number }
+  | { type: 'timedOut'; t: number }
+  | { type: 'reset'; t: number };
 
 const BROADCAST_CHANNEL_NAME = 'ngrithms-idle';
 const COUNTDOWN_TICK_MS = 1000;
@@ -37,6 +37,9 @@ const COUNTDOWN_TICK_MS = 1000;
  *
  * Multi-tab sync (`multiTabSync: true`): activity in any tab is broadcast over a
  * `BroadcastChannel('ngrithms-idle')` and resets the timer in every listening tab.
+ * State transitions sync too — `crossTabTimeout` propagates `'timedOut'` to all tabs
+ * (default on), `crossTabReset` propagates `reset()` calls (default on), and
+ * `crossTabRevival` lets remote activity revive a timed-out tab (default off).
  *
  * Sleep watchdog: if the 1 Hz countdown tick sees a wall-clock gap of more than
  * 2× the expected tick interval, the system likely slept — snap to TIMED_OUT.
@@ -128,6 +131,13 @@ export class IdleService {
   }
 
   reset(): void {
+    this.resetLocal();
+    if (this.config.crossTabReset) {
+      this.broadcast({ type: 'reset', t: Date.now() });
+    }
+  }
+
+  private resetLocal(): void {
     this.clearTimers();
     this._state.set('active');
     this._countdown.set(0);
@@ -148,10 +158,24 @@ export class IdleService {
 
   private handleRemoteMessage(data: unknown): void {
     if (!data || typeof data !== 'object') return;
-    const msg = data as Partial<ActivityMessage>;
-    if (msg.type !== 'activity') return;
-    // Remote activity: apply locally but do NOT re-broadcast (prevents loops).
-    this.applyActivity(Date.now(), false);
+    const msg = data as Partial<SyncMessage>;
+    switch (msg.type) {
+      case 'activity':
+        if (this._state() === 'timedOut') {
+          // Default: terminal. Opt-in: remote activity revives a timed-out tab.
+          if (!this.config.crossTabRevival) return;
+          this.resetLocal();
+        }
+        this.applyActivity(Date.now(), false);
+        return;
+      case 'timedOut':
+        if (this._state() === 'timedOut') return;
+        this.enterTimedOutLocal();
+        return;
+      case 'reset':
+        this.resetLocal();
+        return;
+    }
   }
 
   private applyActivity(now: number, broadcast: boolean): void {
@@ -173,8 +197,13 @@ export class IdleService {
 
     this.scheduleIdleTransition();
 
-    if (broadcast && this.channel !== null) {
-      const msg: ActivityMessage = { type: 'activity', t: now };
+    if (broadcast) {
+      this.broadcast({ type: 'activity', t: now });
+    }
+  }
+
+  private broadcast(msg: SyncMessage): void {
+    if (this.channel !== null) {
       this.channel.postMessage(msg);
     }
   }
@@ -252,6 +281,13 @@ export class IdleService {
   }
 
   private enterTimedOut(): void {
+    this.enterTimedOutLocal();
+    if (this.config.crossTabTimeout) {
+      this.broadcast({ type: 'timedOut', t: Date.now() });
+    }
+  }
+
+  private enterTimedOutLocal(): void {
     this._state.set('timedOut');
     this._countdown.set(0);
     this.idleStartedAt = null;
@@ -259,6 +295,10 @@ export class IdleService {
     if (this.countdownIntervalId !== null) {
       clearInterval(this.countdownIntervalId);
       this.countdownIntervalId = null;
+    }
+    if (this.idleTimerId !== null) {
+      clearTimeout(this.idleTimerId);
+      this.idleTimerId = null;
     }
     this.timeoutEvent$.next();
   }
