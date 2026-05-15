@@ -30,6 +30,14 @@ export interface IdleConfig {
    * idle as a soft prompt (not a hard logout) can flip this on. Requires `multiTabSync`.
    */
   crossTabRevival?: boolean;
+  /**
+   * Behavior when a system-sleep / wall-clock skew is detected (laptop lid closed,
+   * tab hard-throttled). `'timeout'` (default) snaps to `'timedOut'` — assumes the
+   * user was genuinely away. `'pause'` shifts the relevant anchor timestamp forward
+   * by the detected sleep duration so the idle counter effectively pauses through
+   * sleep and resumes on wake.
+   */
+  onSystemSleep?: 'timeout' | 'pause';
   /** DOM event names treated as user activity. */
   events?: readonly string[];
   /** Throttle interval (ms) for the activity handler. */

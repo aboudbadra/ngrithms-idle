@@ -12,6 +12,7 @@ export const DEFAULT_IDLE_CONFIG: ResolvedIdleConfig = {
   crossTabTimeout: true,
   crossTabReset: true,
   crossTabRevival: false,
+  onSystemSleep: 'timeout',
   events: ['mousemove', 'keydown', 'touchstart', 'scroll', 'click', 'wheel'],
   throttleMs: 250,
   autoStart: true,

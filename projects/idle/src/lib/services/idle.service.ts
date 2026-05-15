@@ -232,8 +232,20 @@ export class IdleService {
     if (this.idleTimerId !== null) clearTimeout(this.idleTimerId);
     const elapsed = Date.now() - this._lastActivity();
     const remaining = Math.max(0, this.config.idleAfter - elapsed);
+    const expectedFireAt = Date.now() + remaining;
     this.idleTimerId = setTimeout(() => {
       this.idleTimerId = null;
+      // Detect sleep spanning the ACTIVE → IDLE boundary. If the timer fired
+      // significantly later than scheduled, the system was likely asleep.
+      const skew = Date.now() - expectedFireAt;
+      if (skew > 2 * COUNTDOWN_TICK_MS && this.config.onSystemSleep === 'pause') {
+        // Sleep doesn't count toward elapsed — shift lastActivity forward and
+        // reschedule. If the original window has now fully elapsed even after the
+        // shift, the new setTimeout(remaining=0) fires immediately and enters IDLE.
+        this._lastActivity.update((t) => t + skew);
+        this.scheduleIdleTransition();
+        return;
+      }
       this.enterIdle();
     }, remaining);
   }
@@ -261,12 +273,22 @@ export class IdleService {
 
       // Sleep watchdog: if the wall-clock jumped much more than the expected
       // 1s tick interval, the system likely slept (or the tab was throttled
-      // hard) — snap to TIMED_OUT instead of continuing a stale countdown.
+      // hard).
       if (this.lastTickAt !== null && now - this.lastTickAt > 2 * COUNTDOWN_TICK_MS) {
-        this.enterTimedOut();
-        return;
+        if (this.config.onSystemSleep === 'pause' && this.idleStartedAt !== null) {
+          // Shift the idle anchor forward by the pause duration so the timeout
+          // window picks up where it left off, rather than snapping.
+          const pauseDuration = now - this.lastTickAt - COUNTDOWN_TICK_MS;
+          this.idleStartedAt += pauseDuration;
+          this.lastTickAt = now;
+          // Fall through to normal tick logic below with the adjusted anchor.
+        } else {
+          this.enterTimedOut();
+          return;
+        }
+      } else {
+        this.lastTickAt = now;
       }
-      this.lastTickAt = now;
 
       const elapsed = now - this.idleStartedAt;
       const remaining = Math.max(0, this.config.timeout - elapsed);

@@ -148,6 +148,43 @@ describe('IdleService', () => {
     vi.advanceTimersByTime(1000);
     expect(idle.state()).toBe('timedOut');
   });
+
+  describe("onSystemSleep: 'pause'", () => {
+    it('does NOT snap during the IDLE window — shifts the anchor and resumes countdown', () => {
+      const idle = setup({ idleAfter: 5000, timeout: 30000, onSystemSleep: 'pause' });
+      idle.watch();
+      vi.advanceTimersByTime(5000);
+      expect(idle.state()).toBe('idle');
+      vi.advanceTimersByTime(2000); // 2s into the countdown
+      const countdownBefore = idle.countdown();
+
+      // Simulate 60s sleep.
+      vi.setSystemTime(Date.now() + 60_000);
+      vi.advanceTimersByTime(1000);
+
+      expect(idle.state()).toBe('idle');
+      // Countdown should have advanced by roughly 1 second (the shifted anchor
+      // means the long sleep didn't eat into the remaining timeout).
+      expect(idle.countdown()).toBe(countdownBefore - 1);
+    });
+
+    it('does NOT snap during the ACTIVE phase — shifts lastActivity forward and reschedules', () => {
+      const idle = setup({ idleAfter: 5000, timeout: 30000, onSystemSleep: 'pause' });
+      idle.watch();
+      vi.advanceTimersByTime(2000);
+      expect(idle.state()).toBe('active');
+
+      // Simulate sleep starting at t=2s and ending at t=12s (10s sleep). The
+      // idle setTimeout was scheduled for t=5s, so it'll fire ~7s late.
+      vi.setSystemTime(Date.now() + 10_000);
+      vi.advanceTimersByTime(3001);
+
+      // The pause-mode handler shifts lastActivity by skew (~8s), then
+      // reschedules. With idleAfter=5s and elapsed=5s, remaining is 0 and the
+      // service enters idle on the very next tick — but not timedOut.
+      expect(idle.state()).toBe('idle');
+    });
+  });
 });
 
 describe('IdleService — multi-tab sync (BroadcastChannel)', () => {

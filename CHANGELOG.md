@@ -5,6 +5,27 @@ All notable changes to `@ngrithms/idle` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] — 2026-05-16
+
+System-sleep behavior is now configurable, and the README is the real documentation surface — a comprehensive rewrite that npm-page visitors can actually use.
+
+### Added
+
+- **`onSystemSleep: 'timeout' | 'pause'` config** (default `'timeout'`, preserves v0.3 behavior). `'pause'` shifts the relevant anchor timestamp forward by the detected sleep duration so the idle counter effectively pauses through sleep and resumes on wake. Applies in both phases: sleep across the `ACTIVE → IDLE` boundary shifts `lastActivity` and reschedules; sleep during the countdown shifts `idleStartedAt` and continues counting rather than snapping. Useful for laptop-with-lid scenarios where closing the lid shouldn't terminate a session.
+
+### Documentation
+
+- **Library README rewritten end-to-end.** What was a 47-line placeholder is now the real docs surface: positioning vs `@ng-idle/core`, install + peer range, quick-start with template, state machine concept with an ASCII diagram, full API reference, every config option in a table with default and rationale, six worked recipes (auto-logout, are-you-still-there modal, autosave-via-two-phases on one service, pause real-time polling, AFK indicator, keepalive cross-link), multi-tab vs multi-browser FAQ section that explains the fundamental cross-process limitation honestly, system-sleep section, keepalive section, SSR note, comparison table.
+- Root workspace README now points at the lib README as the canonical surface and lists the secondary entry point in the layout diagram.
+
+### Tests
+
+- 29 passing (up from 27). New: `onSystemSleep: 'pause'` doesn't snap during the IDLE window and resumes from the shifted anchor; `'pause'` doesn't snap during the ACTIVE phase, shifts `lastActivity` forward, and reschedules.
+
+### Deferred
+
+- v1.0 is the next planned release — API freeze after external feedback round, with the deferred items from earlier versions reconsidered (named instances, expanded keepalive options) only if real use cases surface.
+
 ## [0.3.0] — 2026-05-16
 
 Cross-tab semantics rounded out, and a new `@ngrithms/idle/keepalive` companion entry point keeps the server's session expiry in lockstep with the client's idle state.
