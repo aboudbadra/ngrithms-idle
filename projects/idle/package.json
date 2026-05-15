@@ -1,0 +1,36 @@
+{
+  "name": "@ngrithms/idle",
+  "version": "0.0.0",
+  "description": "Modern Angular user-inactivity detector — standalone, signals-first, provideIdle(), SSR-safe, zero dependencies.",
+  "keywords": [
+    "angular",
+    "idle",
+    "inactivity",
+    "timeout",
+    "auto-logout",
+    "session",
+    "keepalive",
+    "standalone",
+    "signals",
+    "ngrithms"
+  ],
+  "author": "Aboud Badra <albadra.aboud@gmail.com>",
+  "license": "MIT",
+  "homepage": "https://github.com/aboudbadra/ngrithms-idle",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aboudbadra/ngrithms-idle.git"
+  },
+  "bugs": {
+    "url": "https://github.com/aboudbadra/ngrithms-idle/issues"
+  },
+  "peerDependencies": {
+    "@angular/common": ">=17.2.0 <22.0.0",
+    "@angular/core": ">=17.2.0 <22.0.0",
+    "rxjs": ">=7.0.0"
+  },
+  "dependencies": {
+    "tslib": "^2.3.0"
+  },
+  "sideEffects": false
+}
