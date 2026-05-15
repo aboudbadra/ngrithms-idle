@@ -5,6 +5,24 @@ All notable changes to `@ngrithms/idle` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] — 2026-05-15
+
+Cross-tab and system-sleep awareness. Two-tab idle no longer drifts apart, and a laptop closing/reopening mid-countdown no longer leaves the user in a stale "Are you still there?" prompt.
+
+### Added
+
+- **Multi-tab sync via `BroadcastChannel('ngrithms-idle')`**. With `multiTabSync: true` (the default), user activity in any tab is broadcast and resets the timer in every listening tab. Single shared channel name, single message shape (`{ type: 'activity', t: number }`). Loop-free — messages received from the channel never re-broadcast. Feature-detected (`typeof BroadcastChannel !== 'undefined'`) so the lib remains safe in environments without the API. Channel is closed in `stop()` and on `DestroyRef`.
+- **Sleep watchdog.** During the IDLE countdown, the 1 Hz tick checks the wall-clock gap to its previous fire. If the gap exceeds 2× the expected interval, the system likely slept (or the tab was hard-throttled) — the service snaps directly to `'timedOut'` instead of resuming a stale countdown. Catches the laptop-sleep case where the browser pauses `setInterval` while the lid is closed and resumes minutes or hours later.
+- **Cleaner active→idle anchoring.** `enterIdle()` now sets `idleStartedAt = lastActivity + idleAfter` rather than `Date.now()`. If the system slept across the ACTIVE→IDLE transition, the first countdown tick correctly detects that the entire timeout window has already elapsed and snaps to `'timedOut'` immediately.
+
+### Tests
+
+- 15 passing (up from 11). New: watchdog detects 10-min wall-clock jump during a 30 s timeout window; multi-tab activity in one channel instance resets state in another; remote-received messages are not re-broadcast (no feedback loop).
+
+### Deferred (planned for v0.3)
+
+- `@ngrithms/idle/keepalive` secondary entry point — server pinger that runs while the user is active.
+
 ## [0.1.0] — 2026-05-15
 
 First useful release. The state machine and listener wiring promised by the v0.0.0 scaffold are now live.

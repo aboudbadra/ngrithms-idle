@@ -131,4 +131,93 @@ describe('IdleService', () => {
     expect(onInterrupt.mock.calls.length).toBeLessThanOrEqual(2);
     expect(onInterrupt.mock.calls.length).toBeGreaterThanOrEqual(1);
   });
+
+  it('sleep watchdog: a wall-clock jump during the IDLE window snaps to TIMED_OUT', () => {
+    const idle = setup({ idleAfter: 5000, timeout: 30000 });
+    idle.watch();
+    vi.advanceTimersByTime(5000);
+    expect(idle.state()).toBe('idle');
+    vi.advanceTimersByTime(2000);
+    expect(idle.state()).toBe('idle');
+
+    // Simulate system sleep: jump Date forward 10 minutes WITHOUT firing the
+    // setInterval ticks that would normally happen in between.
+    vi.setSystemTime(Date.now() + 600_000);
+
+    // Fire the next interval tick — the watchdog should detect the skew.
+    vi.advanceTimersByTime(1000);
+    expect(idle.state()).toBe('timedOut');
+  });
+});
+
+describe('IdleService — multi-tab sync (BroadcastChannel)', () => {
+  class MockBroadcastChannel {
+    static instances: MockBroadcastChannel[] = [];
+    onmessage: ((e: { data: unknown }) => void) | null = null;
+    posted: unknown[] = [];
+
+    constructor(public readonly name: string) {
+      MockBroadcastChannel.instances.push(this);
+    }
+    postMessage(data: unknown): void {
+      this.posted.push(data);
+      for (const inst of MockBroadcastChannel.instances) {
+        if (inst !== this && inst.name === this.name && inst.onmessage) {
+          inst.onmessage({ data });
+        }
+      }
+    }
+    close(): void {
+      const idx = MockBroadcastChannel.instances.indexOf(this);
+      if (idx >= 0) MockBroadcastChannel.instances.splice(idx, 1);
+    }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setDocumentHidden(false);
+    MockBroadcastChannel.instances = [];
+    vi.stubGlobal('BroadcastChannel', MockBroadcastChannel);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('posts an activity message to the channel on local activity', () => {
+    const idle = setup({ idleAfter: 5000, multiTabSync: true, throttleMs: 0 });
+    idle.watch();
+    const channel = MockBroadcastChannel.instances[0]!;
+    expect(channel).toBeDefined();
+    expect(channel.name).toBe('ngrithms-idle');
+
+    document.dispatchEvent(new Event('mousemove'));
+    expect(channel.posted.length).toBe(1);
+    expect(channel.posted[0]).toMatchObject({ type: 'activity' });
+  });
+
+  it('returns to ACTIVE when a remote activity message arrives during IDLE', () => {
+    const idle = setup({ idleAfter: 5000, timeout: 30000, multiTabSync: true });
+    idle.watch();
+    vi.advanceTimersByTime(5000);
+    expect(idle.state()).toBe('idle');
+
+    // Another tab broadcasts activity.
+    const otherTab = new BroadcastChannel('ngrithms-idle');
+    otherTab.postMessage({ type: 'activity', t: Date.now() });
+
+    expect(idle.state()).toBe('active');
+  });
+
+  it('does not re-broadcast remote messages (no feedback loop)', () => {
+    const idle = setup({ idleAfter: 5000, multiTabSync: true });
+    idle.watch();
+    const ownChannel = MockBroadcastChannel.instances[0]!;
+
+    const otherTab = new BroadcastChannel('ngrithms-idle');
+    otherTab.postMessage({ type: 'activity', t: Date.now() });
+
+    expect(ownChannel.posted.length).toBe(0);
+  });
 });

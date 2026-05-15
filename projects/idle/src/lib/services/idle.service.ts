@@ -17,6 +17,14 @@ interface WiredListener {
   handler: EventListener;
 }
 
+interface ActivityMessage {
+  type: 'activity';
+  t: number;
+}
+
+const BROADCAST_CHANNEL_NAME = 'ngrithms-idle';
+const COUNTDOWN_TICK_MS = 1000;
+
 /**
  * Tracks user activity and transitions between `'active' | 'idle' | 'timedOut'`.
  *
@@ -26,6 +34,12 @@ interface WiredListener {
  *      ^------------------- interrupt -------------------|
  *
  * Activity after `'timedOut'` does NOT auto-restart — callers must invoke `reset()`.
+ *
+ * Multi-tab sync (`multiTabSync: true`): activity in any tab is broadcast over a
+ * `BroadcastChannel('ngrithms-idle')` and resets the timer in every listening tab.
+ *
+ * Sleep watchdog: if the 1 Hz countdown tick sees a wall-clock gap of more than
+ * 2× the expected tick interval, the system likely slept — snap to TIMED_OUT.
  */
 @Injectable({ providedIn: 'root' })
 export class IdleService {
@@ -57,7 +71,9 @@ export class IdleService {
   private idleStartedAt: number | null = null;
   private lastThrottleFire = 0;
   private hiddenAt: number | null = null;
+  private lastTickAt: number | null = null;
   private listeners: WiredListener[] = [];
+  private channel: BroadcastChannel | null = null;
 
   constructor() {
     if (this.isBrowser && this.config.autoStart) {
@@ -70,7 +86,7 @@ export class IdleService {
     if (!this.isBrowser || this.watching) return;
     this.watching = true;
 
-    const activityHandler: EventListener = () => this.handleActivity();
+    const activityHandler: EventListener = () => this.handleLocalActivity();
     for (const type of this.config.events) {
       this.document.addEventListener(type, activityHandler, { passive: true });
       this.listeners.push({ target: this.document, type, handler: activityHandler });
@@ -86,6 +102,11 @@ export class IdleService {
       });
     }
 
+    if (this.config.multiTabSync && typeof BroadcastChannel !== 'undefined') {
+      this.channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+      this.channel.onmessage = (e: MessageEvent) => this.handleRemoteMessage(e.data);
+    }
+
     this._interrupts.set([...this.config.events]);
     this._lastActivity.set(Date.now());
     this.scheduleIdleTransition();
@@ -98,6 +119,10 @@ export class IdleService {
       target.removeEventListener(type, handler);
     }
     this.listeners = [];
+    if (this.channel !== null) {
+      this.channel.close();
+      this.channel = null;
+    }
     this._interrupts.set([]);
     this.hiddenAt = null;
   }
@@ -114,11 +139,22 @@ export class IdleService {
     }
   }
 
-  private handleActivity(): void {
+  private handleLocalActivity(): void {
     const now = Date.now();
     if (now - this.lastThrottleFire < this.config.throttleMs) return;
     this.lastThrottleFire = now;
+    this.applyActivity(now, true);
+  }
 
+  private handleRemoteMessage(data: unknown): void {
+    if (!data || typeof data !== 'object') return;
+    const msg = data as Partial<ActivityMessage>;
+    if (msg.type !== 'activity') return;
+    // Remote activity: apply locally but do NOT re-broadcast (prevents loops).
+    this.applyActivity(Date.now(), false);
+  }
+
+  private applyActivity(now: number, broadcast: boolean): void {
     // Activity after timeout does not auto-restart — caller must reset() explicitly.
     if (this._state() === 'timedOut') return;
 
@@ -136,6 +172,11 @@ export class IdleService {
     }
 
     this.scheduleIdleTransition();
+
+    if (broadcast && this.channel !== null) {
+      const msg: ActivityMessage = { type: 'activity', t: now };
+      this.channel.postMessage(msg);
+    }
   }
 
   private handleVisibilityChange(): void {
@@ -170,7 +211,11 @@ export class IdleService {
 
   private enterIdle(): void {
     this._state.set('idle');
-    this.idleStartedAt = Date.now();
+    // Anchor to when idle conceptually started (lastActivity + idleAfter) rather
+    // than to Date.now(). If the system slept across the ACTIVE → IDLE boundary,
+    // this lets the first countdown tick correctly detect that the timeout window
+    // has already elapsed and snap to TIMED_OUT.
+    this.idleStartedAt = this._lastActivity() + this.config.idleAfter;
     this.idleStart$.next();
     this.startCountdown();
   }
@@ -179,24 +224,38 @@ export class IdleService {
     if (this.countdownIntervalId !== null) clearInterval(this.countdownIntervalId);
     if (this.idleStartedAt === null) return;
 
+    this.lastTickAt = Date.now();
+
     const tick = (): void => {
       if (this.idleStartedAt === null) return;
-      const elapsed = Date.now() - this.idleStartedAt;
+      const now = Date.now();
+
+      // Sleep watchdog: if the wall-clock jumped much more than the expected
+      // 1s tick interval, the system likely slept (or the tab was throttled
+      // hard) — snap to TIMED_OUT instead of continuing a stale countdown.
+      if (this.lastTickAt !== null && now - this.lastTickAt > 2 * COUNTDOWN_TICK_MS) {
+        this.enterTimedOut();
+        return;
+      }
+      this.lastTickAt = now;
+
+      const elapsed = now - this.idleStartedAt;
       const remaining = Math.max(0, this.config.timeout - elapsed);
-      this._countdown.set(Math.ceil(remaining / 1000));
+      this._countdown.set(Math.ceil(remaining / COUNTDOWN_TICK_MS));
       if (remaining <= 0) {
         this.enterTimedOut();
       }
     };
 
     tick();
-    this.countdownIntervalId = setInterval(tick, 1000);
+    this.countdownIntervalId = setInterval(tick, COUNTDOWN_TICK_MS);
   }
 
   private enterTimedOut(): void {
     this._state.set('timedOut');
     this._countdown.set(0);
     this.idleStartedAt = null;
+    this.lastTickAt = null;
     if (this.countdownIntervalId !== null) {
       clearInterval(this.countdownIntervalId);
       this.countdownIntervalId = null;
@@ -213,5 +272,6 @@ export class IdleService {
       clearInterval(this.countdownIntervalId);
       this.countdownIntervalId = null;
     }
+    this.lastTickAt = null;
   }
 }

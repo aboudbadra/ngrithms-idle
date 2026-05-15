@@ -1,6 +1,6 @@
 {
   "name": "@ngrithms/idle",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Modern Angular user-inactivity detector — standalone, signals-first, provideIdle(), SSR-safe, zero dependencies.",
   "keywords": [
     "angular",
