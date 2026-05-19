@@ -1,11 +1,11 @@
 {
   "name": "ngrithms-idle",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "scripts": {
     "ng": "ng",
     "start:demo": "ng serve demo",
     "build:lib": "ng build idle",
-    "postbuild:lib": "mkdir -p node_modules/@ngrithms && ln -sfn ../../dist/idle node_modules/@ngrithms/idle",
+    "postbuild:lib": "rm -f dist/idle/.npmignore && mkdir -p node_modules/@ngrithms && ln -sfn ../../dist/idle node_modules/@ngrithms/idle",
     "build:lib:watch": "ng build idle --watch --configuration development",
     "build:demo": "ng build demo",
     "build": "npm run build:lib && npm run build:demo",

@@ -5,6 +5,18 @@ All notable changes to `@ngrithms/idle` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] — 2026-05-19
+
+Tarball fix for `@ngrithms/idle/keepalive` on Angular 17. Adds the previously-missing Angular compatibility matrix workflow.
+
+### Fixed
+
+- **`@ngrithms/idle/keepalive` now resolves on Angular 17's default `moduleResolution: "node"` config.** ng-packagr auto-emits a `.npmignore` containing `**/package.json`, which stripped `keepalive/package.json` from the published tarball. Without that subpath manifest, Angular 17 apps (whose default `ng new` tsconfig still uses legacy `"node"` resolution) failed at build time with `Cannot find module '@ngrithms/idle/keepalive'`. Angular 18+ users on `"bundler"` resolution were unaffected because they resolved via the `exports` map in the root manifest. The postbuild script now deletes the auto-generated `.npmignore` before publish, so the secondary-entry manifest survives and the package works under both resolution modes — no tsconfig changes required in user apps.
+
+### Added
+
+- **`compat-matrix.yml` workflow.** Scaffolds a throwaway Angular CLI app on every supported Angular major (17 → 21), installs the packed library, wires up `provideIdle`, `IdleService`, `IfIdleDirective`, and `provideIdleKeepalive`, and builds a production bundle. Catches secondary-entry-point breakage and Angular-version compatibility issues before users do.
+
 ## [0.4.0] — 2026-05-16
 
 System-sleep behavior is now configurable, and the README is the real documentation surface — a comprehensive rewrite that npm-page visitors can actually use.

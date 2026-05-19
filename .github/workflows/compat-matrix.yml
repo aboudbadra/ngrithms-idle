@@ -1,0 +1,80 @@
+name: Angular compatibility matrix
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke-test:
+    name: Angular ${{ matrix.angular }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        angular: ['17', '18', '19', '20', '21']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build library
+        run: npm run build:lib
+
+      - name: Pack tarball
+        id: pack
+        run: |
+          cd dist/idle
+          tarball=$(npm pack --silent | tail -n1)
+          echo "tarball=$(pwd)/$tarball" >> "$GITHUB_OUTPUT"
+
+      - name: Scaffold throwaway Angular ${{ matrix.angular }} app
+        run: |
+          cd /tmp
+          npx --yes @angular/cli@${{ matrix.angular }} new probe \
+            --defaults --skip-install --skip-git --style=scss \
+            --routing=true --inline-style --inline-template --skip-tests
+          cd probe
+          npm install --silent
+          npm install --silent "${{ steps.pack.outputs.tarball }}"
+
+      - name: Wire the library into the probe app
+        run: |
+          cat > /tmp/probe/src/main.ts <<'EOF'
+          import { bootstrapApplication } from '@angular/platform-browser';
+          import { Component, inject } from '@angular/core';
+          import { provideIdle, IdleService, IfIdleDirective } from '@ngrithms/idle';
+          import { provideIdleKeepalive } from '@ngrithms/idle/keepalive';
+
+          @Component({
+            selector: 'app-root',
+            standalone: true,
+            imports: [IfIdleDirective],
+            template: `
+              <p>State: {{ idle.state() }} ({{ idle.countdown() }}s)</p>
+              <div *ngrIfIdle>Looks like you stepped away.</div>
+              <div *ngrIfIdle="'timedOut'">Session ended.</div>
+            `,
+          })
+          export class App {
+            protected readonly idle = inject(IdleService);
+          }
+
+          bootstrapApplication(App, {
+            providers: [
+              provideIdle({ idleAfter: 5 * 60_000, timeout: 30_000 }),
+              provideIdleKeepalive({ url: '/api/keepalive', intervalSeconds: 60 }),
+            ],
+          });
+          EOF
+
+      - name: Build the probe app
+        run: |
+          cd /tmp/probe
+          npx ng build --configuration=production
